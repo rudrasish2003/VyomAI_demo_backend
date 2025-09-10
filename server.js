@@ -1,0 +1,150 @@
+const express = require("express");
+const axios = require("axios");
+const dotenv = require("dotenv");
+const cors = require("cors");
+const bodyParser = require("body-parser");
+const multer = require("multer");
+const fs = require("fs");
+const path = require("path");
+
+dotenv.config();
+
+const app = express();
+const PORT = process.env.PORT || 3002;
+
+app.use(cors());
+app.use(bodyParser.json());
+
+const upload = multer({ dest: "uploads/" });
+
+// ================= Persona Metadata =================
+const personas = {
+  "HR-Recruitment": {
+    agentName: "VyomAi",
+    expertise: "Talent Acquisition & Screening",
+    voiceId: "Neha",
+    promptFile: "hr-recruitment.txt"
+  },
+  "Insurance Product Sales": {
+    agentName: "VyomAi",
+    expertise: "Insurance Sales & Advisory",
+    voiceId: "Matthew",
+    promptFile: "insurance-product-sales.txt"
+  },
+  "Insurance Claim Process": {
+    agentName: "VyomAi",
+    expertise: "Claims Processing & Resolution",
+    voiceId: "Olivia",
+    promptFile: "insurance-claim-process.txt"
+  },
+  "Bank Customer Care": {
+    agentName: "VyomAi",
+    expertise: "Banking & Customer Service",
+    voiceId: "Aarav",
+    promptFile: "bank-customer-care.txt"
+  },
+  "Real Estate Agent": {
+    agentName: "VyomAi",
+    expertise: "Real Estate Sales & Property Advisory",
+    voiceId: "Sophia",
+    promptFile: "real-estate-agent.txt"
+  }
+};
+
+const candidateAge = "30";
+
+// ================= CALL API =================
+app.post("/api/call", upload.single("jobFile"), async (req, res) => {
+  const { candidateName, phoneNumber, companyName, useCase } = req.body;
+
+  try {
+    const persona = personas[useCase];
+    if (!persona) {
+      return res.status(400).json({
+        success: false,
+        error: `Invalid useCase. Supported values: ${Object.keys(personas).join(", ")}`
+      });
+    }
+
+    // ✅ Load guidelines from external file
+    const promptPath = path.join(__dirname, "prompts", persona.promptFile);
+    const guidelines = fs.readFileSync(promptPath, "utf-8");
+
+    // Build system prompt dynamically
+    const systemPrompt = `
+You are an AI agent named ${persona.agentName}, specialized in ${persona.expertise}.
+You will interact with candidate ${candidateName} (Age: ${candidateAge}) on behalf of ${companyName}.
+
+Use Case: ${useCase}
+
+Purpose
+${guidelines}
+    `;
+
+    // ✅ Update assistant
+    await axios.patch(
+      `https://api.vapi.ai/assistant/${process.env.VAPI_ASSISTANT_ID}`,
+      {
+        model: {
+          provider: "openai",
+          model: "gpt-4o",
+          messages: [{ role: "system", content: systemPrompt }]
+        },
+        name: persona.agentName,
+        firstMessage: `Hi ${candidateName}, this is ${persona.agentName} from ${companyName}.`,
+        firstMessageMode: "assistant-speaks-first",
+        voice: { provider: "vapi", voiceId: persona.voiceId },
+        transcriber: { provider: "deepgram", language: "en" },
+        server: { url: `${process.env.SERVER_URL}/webhook/transcript` }
+      },
+      { headers: { Authorization: `Bearer ${process.env.VAPI_API_KEY}` } }
+    );
+
+    // ✅ Start the call
+    const callRes = await axios.post(
+      "https://api.vapi.ai/call",
+      {
+        customer: { number: phoneNumber, name: candidateName },
+        assistantId: process.env.VAPI_ASSISTANT_ID,
+        phoneNumberId: process.env.VAPI_PHONE_NUMBER_ID
+      },
+      { headers: { Authorization: `Bearer ${process.env.VAPI_API_KEY}` } }
+    );
+
+    res.status(200).json({
+      success: true,
+      assistantId: process.env.VAPI_ASSISTANT_ID,
+      callId: callRes.data.id
+    });
+  } catch (err) {
+    console.error("Call failed:", err.response?.data || err.message);
+    res.status(500).json({
+      success: false,
+      error: err.response?.data || "Call initiation failed"
+    });
+  }
+});
+
+// ================= TRANSCRIPT WEBHOOK =================
+app.post("/webhook/transcript", (req, res) => {
+  const payload = req.body;
+
+  if (payload?.summary && payload?.messages) {
+    console.log("\n===== Final Call Summary =====");
+    console.log(`Summary: ${payload.summary}`);
+    console.log("\nFull Transcript:");
+    console.log(payload.transcript || "");
+    console.log("\nMessages:");
+    payload.messages.forEach(msg => {
+      console.log(`[${msg.role === "bot" ? "AI" : "User"}]: ${msg.message}`);
+    });
+    console.log("=====================================\n");
+  }
+
+  res.sendStatus(200);
+});
+
+// ================= START SERVER =================
+app.listen(PORT, () => {
+  console.log(`🚀 Server running at http://localhost:${PORT}`);
+});
