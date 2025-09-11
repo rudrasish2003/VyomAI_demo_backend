@@ -6,6 +6,8 @@ const bodyParser = require("body-parser");
 const multer = require("multer");
 const fs = require("fs");
 const path = require("path");
+const { ChatGoogleGenerativeAI } = require("@langchain/google-genai");
+
 
 dotenv.config();
 
@@ -14,6 +16,34 @@ const PORT = process.env.PORT || 3002;
 
 app.use(cors());
 app.use(bodyParser.json());
+
+//================LLM CHAT=================
+const llm = new ChatGoogleGenerativeAI({
+  model: "gemini-1.5-flash",
+  apiKey: process.env.GOOGLE_API_KEY,
+  temperature: 0.7,
+});
+
+app.post("/chat", async (req, res) => {
+  try {
+    const { message } = req.body;
+
+    const response = await llm.invoke([
+      { role: "system", content: "You are a helpful AI assistant. Provide clear, concise, and friendly responses." },
+      { role: "user", content: message }
+    ]);
+
+    res.json({
+      user: message,
+      assistant: response.content,
+    });
+  } catch (error) {
+    console.error("Error in /chat:", error);
+    res.status(500).json({ error: error.message });
+  }
+});
+
+ //-------------------------------------------------------------//
 
 const upload = multer({ dest: "uploads/" });
 
